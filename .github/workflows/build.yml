@@ -18,8 +18,12 @@ jobs:
 
     env:
       APP_NAME: ROI-Cropper
-      ENTRYPOINT: rcrop_app.py   # change if your entry file is elsewhere
+      ENTRYPOINT: rcrop_app.py
       DIST_DIR: dist
+      # 🔽 Limit Qt plugins to what we really use
+      PYINSTALLER_QT_PLUGIN_TYPES: platforms,imageformats,iconengines,styles
+      # 🔽 Skip Qt translations, QML, extras
+      PYINSTALLER_QT_DYNAMIC_TRANSLATIONS: "0"
 
     steps:
       - name: Checkout
@@ -34,38 +38,33 @@ jobs:
       - name: Install build deps
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pyinstaller "setuptools<75"
+          python -m pip install "pyinstaller==6.15.*" pyinstaller-hooks-contrib
           python -m pip install -r requirements.txt
 
-      # ---- Build with PyInstaller (ONEDIR for robustness with Qt + OpenCV) ----
+      - name: Show PyInstaller env (debug)
+        run: |
+          python -c "import os;print('PYINSTALLER_QT_PLUGIN_TYPES=',os.getenv('PYINSTALLER_QT_PLUGIN_TYPES'))"
+
+      # ---------- Build (minimal Qt; NO --collect-all PyQt5) ----------
       - name: Build app
         shell: bash
         run: |
           pyinstaller \
             --noconfirm --clean --windowed \
             --name "${APP_NAME}" \
-            --collect-all PyQt5 \
-            --collect-all cv2 \
+            --hidden-import sip \
+            --hidden-import PyQt5.sip \
+            --collect-data cv2 \
             "${ENTRYPOINT}"
 
-      # ---- macOS: create a DMG from the .app bundle ----
-      - name: Package .dmg (macOS)
+      # ---------- macOS packaging ----------
+      - name: Create .dmg (macOS)
         if: matrix.os == 'macos-latest'
         run: |
           APP_PATH="${DIST_DIR}/${APP_NAME}.app"
           DMG_PATH="${DIST_DIR}/${APP_NAME}.dmg"
           if [ -d "$APP_PATH" ]; then
             hdiutil create -volname "${APP_NAME}" -srcfolder "$APP_PATH" -ov -format UDZO "$DMG_PATH"
-          fi
-
-      # ---- Windows: zip the onedir folder ----
-      - name: Package .zip (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: |
-          APP_DIR="${DIST_DIR}/${APP_NAME}"
-          if [ -d "$APP_DIR" ]; then
-            7z a "${DIST_DIR}/${APP_NAME}-win64.zip" "$APP_DIR/*"
           fi
 
       - name: Upload artifacts (macOS)
@@ -77,6 +76,16 @@ jobs:
             dist/${{ env.APP_NAME }}.app
             dist/${{ env.APP_NAME }}.dmg
 
+      # ---------- Windows packaging ----------
+      - name: Zip onedir (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: powershell
+        run: |
+          $p = "dist/${{ env.APP_NAME }}"
+          if (Test-Path $p) {
+            Compress-Archive -Path "$p/*" -DestinationPath "dist/${{ env.APP_NAME }}-win64.zip"
+          }
+
       - name: Upload artifacts (Windows)
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4
@@ -86,7 +95,7 @@ jobs:
             dist/${{ env.APP_NAME }}
             dist/${{ env.APP_NAME }}-win64.zip
 
-  # Optional: when you push a tag v*, publish a GitHub Release with the built assets
+  # Optional: tag -> GitHub Release
   release:
     name: Publish GitHub Release
     needs: build
@@ -97,11 +106,9 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
-
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            artifacts/**/*
+          files: artifacts/**/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
