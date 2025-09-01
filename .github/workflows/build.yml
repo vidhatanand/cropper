@@ -23,9 +23,7 @@ jobs:
       APP_NAME: ROI-Cropper
       ENTRYPOINT: rcrop_app.py
       DIST_DIR: dist
-      # Limit Qt plugins to what we really use
       PYINSTALLER_QT_PLUGIN_TYPES: platforms,imageformats,iconengines,styles
-      # Skip Qt translations, QML, extras
       PYINSTALLER_QT_DYNAMIC_TRANSLATIONS: "0"
 
     steps:
@@ -44,12 +42,9 @@ jobs:
           python -m pip install "pyinstaller==6.15.*" pyinstaller-hooks-contrib
           python -m pip install -r requirements.txt
 
+      # ✅ Cross-platform (works on Windows pwsh and macOS bash/zsh)
       - name: Show PyInstaller env (debug)
-        run: |
-          python - <<'PY'
-          import os
-          print('PYINSTALLER_QT_PLUGIN_TYPES =', os.getenv('PYINSTALLER_QT_PLUGIN_TYPES'))
-          PY
+        run: python -c "import os; print('PYINSTALLER_QT_PLUGIN_TYPES =', os.getenv('PYINSTALLER_QT_PLUGIN_TYPES',''))"
 
       # ---------- Build (minimal Qt; NO --collect-all PyQt5) ----------
       - name: Build app
@@ -111,9 +106,8 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
-          path: artifacts   # downloads all artifacts into ./artifacts
+          path: artifacts
 
-      # (Optional) Zip any .app bundles so they can be uploaded too
       - name: Zip .app bundles (optional)
         shell: bash
         run: |
@@ -127,12 +121,11 @@ jobs:
       - name: Create / Update Release (replace assets)
         uses: ncipollo/release-action@v1
         with:
-          tag: ${{ github.ref_name }}           # e.g., v1.0.0
+          tag: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          allowUpdates: true                    # update existing release if present
-          removeArtifacts: true                 # delete old assets before re-upload
+          allowUpdates: true
+          removeArtifacts: true
           generateReleaseNotes: true
-          # Only upload files (no directories)
           artifacts: |
             artifacts/**/*.dmg
             artifacts/**/*.zip
