@@ -3,8 +3,11 @@ name: Build ROI Cropper (Win + macOS)
 on:
   push:
     branches: [ main, master ]
-    tags:     [ 'v*' ]
+    tags: [ 'v*' ]
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -20,9 +23,9 @@ jobs:
       APP_NAME: ROI-Cropper
       ENTRYPOINT: rcrop_app.py
       DIST_DIR: dist
-      # 🔽 Limit Qt plugins to what we really use
+      # Limit Qt plugins to what we really use
       PYINSTALLER_QT_PLUGIN_TYPES: platforms,imageformats,iconengines,styles
-      # 🔽 Skip Qt translations, QML, extras
+      # Skip Qt translations, QML, extras
       PYINSTALLER_QT_DYNAMIC_TRANSLATIONS: "0"
 
     steps:
@@ -33,7 +36,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
-          cache: 'pip'
+          cache: pip
 
       - name: Install build deps
         run: |
@@ -43,7 +46,10 @@ jobs:
 
       - name: Show PyInstaller env (debug)
         run: |
-          python -c "import os;print('PYINSTALLER_QT_PLUGIN_TYPES=',os.getenv('PYINSTALLER_QT_PLUGIN_TYPES'))"
+          python - <<'PY'
+          import os
+          print('PYINSTALLER_QT_PLUGIN_TYPES =', os.getenv('PYINSTALLER_QT_PLUGIN_TYPES'))
+          PY
 
       # ---------- Build (minimal Qt; NO --collect-all PyQt5) ----------
       - name: Build app
@@ -95,20 +101,39 @@ jobs:
             dist/${{ env.APP_NAME }}
             dist/${{ env.APP_NAME }}-win64.zip
 
-  # Optional: tag -> GitHub Release
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+
     steps:
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+          path: artifacts   # downloads all artifacts into ./artifacts
+
+      # (Optional) Zip any .app bundles so they can be uploaded too
+      - name: Zip .app bundles (optional)
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          for app in artifacts/**/*.app; do
+            base="$(basename "$app")"
+            dir="$(dirname "$app")"
+            (cd "$dir" && zip -r "${base}.zip" "$base")
+          done
+
+      - name: Create / Update Release (replace assets)
+        uses: ncipollo/release-action@v1
         with:
-          files: artifacts/**/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ github.ref_name }}           # e.g., v1.0.0
+          name: ${{ github.ref_name }}
+          allowUpdates: true                    # update existing release if present
+          removeArtifacts: true                 # delete old assets before re-upload
+          generateReleaseNotes: true
+          # Only upload files (no directories)
+          artifacts: |
+            artifacts/**/*.dmg
+            artifacts/**/*.zip
+          token: ${{ secrets.GITHUB_TOKEN }}
